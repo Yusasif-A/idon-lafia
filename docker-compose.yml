@@ -1,0 +1,18 @@
+services:
+  idon-lafia:
+    build: .
+    container_name: idon-lafia
+    restart: unless-stopped
+    ports:
+      - "5005:5005"
+    volumes:
+      # Secrets stay on the server, never in the image.
+      - ./.env:/app/.env:ro
+      # Officer feedback, saved alert numbers and the BimpeAI agent ids survive rebuilds.
+      - ./phc_triage/backend/data:/app/phc_triage/backend/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5005/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s  # scoring every facility at startup takes about a minute

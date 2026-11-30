@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Idon-Lafia — Officer list</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<header class="topbar no-print" id="topbar"></header>
+<main class="shell">
+  <div class="page-head">
+    <h1 id="lga-title">Officer list</h1>
+    <p class="sub" id="data-as-of"></p>
+  </div>
+
+  <div class="trip-input no-print">
+    <label for="lga-select">LGA</label>
+    <select class="select" id="lga-select"></select>
+    <label for="capacity">How many visits can you make this week?</label>
+    <input class="input" type="number" id="capacity" min="1" max="50" value="12">
+    <a class="btn sm" id="export-csv" href="#">Export CSV</a>
+    <button class="btn sm" id="print-btn" type="button">Printable list</button>
+    <button class="btn sm" id="send-whatsapp-btn" type="button">Send WhatsApp brief</button>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="label">Facilities in LGA</div><div class="value" id="k-total">—</div></div>
+    <div class="kpi high"><div class="label">Flagged this week</div><div class="value" id="k-flagged">—</div></div>
+    <div class="kpi medium"><div class="label">LGA-wide alerts</div><div class="value" id="k-alerts">—</div></div>
+  </div>
+
+  <div id="banners"></div>
+
+  <section class="panel alert-panel no-print" id="alert-panel">
+    <h2>Urgent alerts <span class="faint" id="alert-badge"></span></h2>
+    <p class="muted" id="alert-explain">Get an alert when a facility in this LGA becomes HIGH priority.</p>
+    <form class="alert-row" id="alert-form">
+      <input class="input" id="alert-phone" type="tel" inputmode="numeric" placeholder="Your number, e.g. 08012345678" autocomplete="tel">
+      <label class="faint"><input type="checkbox" id="alert-call" checked> Also phone me</label>
+      <button class="btn sm primary" type="submit" id="alert-save">Turn on alerts</button>
+    </form>
+    <div class="alert-row" id="alert-on" hidden>
+      <button class="btn sm" type="button" id="alert-check">Check now</button>
+      <button class="btn sm" type="button" id="alert-resend">Resend all urgent</button>
+      <button class="btn sm ghost" type="button" id="alert-off">Turn off</button>
+    </div>
+    <ul class="alert-log faint" id="alert-log"></ul>
+  </section>
+  <h2 class="list-head">To check this week <span class="faint" id="snoozed-note"></span></h2>
+  <div class="card-list" id="cards"><div class="empty-note">Loading…</div></div>
+  <section id="checking-section" hidden>
+    <h2 class="list-head">Waiting for an answer <span class="faint">— record the result when it comes in</span></h2>
+    <div class="card-list" id="checking"></div>
+  </section>
+  <section id="follow-up-section" hidden>
+    <h2 class="list-head">Follow-up <span class="faint">— confirmed problems; record Cleared once resolved</span></h2>
+    <div class="card-list" id="follow-up"></div>
+  </section>
+</main>
+<script src="/static/js/config.js"></script>
+<script src="/static/js/app.js"></script>
+<script>
+"use strict";
+if (!PT.requireSignIn()) throw new Error("Please sign in.");
+const $ = (s, r = document) => r.querySelector(s);
+
+async function boot() {
+  PT.topbar("officer");
+  let meta;
+  try { meta = await PT.api("/api/meta"); }
+  catch (e) { $("#cards").innerHTML = `<div class="empty-note">${PT.esc(e.message)}</div>`; return; }
+  $("#data-as-of").textContent = `${meta.state} · Data as of ${meta.data_as_of} · Sample data`;
+  $("#lga-select").innerHTML = meta.lgas.map((l) => `<option>${PT.esc(l)}</option>`).join("");
+
+  const saved = new URLSearchParams(location.search).get("lga");
+  if (saved && meta.lgas.includes(saved)) $("#lga-select").value = saved;
+
+  $("#lga-select").addEventListener("change", load);
+  $("#capacity").addEventListener("change", load);
+  $("#print-btn").addEventListener("click", () => {
+    const lga = $("#lga-select").value, cap = $("#capacity").value;
+    window.open(`/printable.html?lga=${encodeURIComponent(lga)}&capacity=${cap}`, "_blank");
+  });
+  $("#send-whatsapp-btn").addEventListener("click", sendWhatsAppBrief);
+  $("#alert-form").addEventListener("submit", (e) => { e.preventDefault(); alertAction("subscribe", { phone: $("#alert-phone").value, call: $("#alert-call").checked }); });
+  $("#alert-check").addEventListener("click", () => alertAction("check"));
+  $("#alert-resend").addEventListener("click", () => alertAction("check", { force: true }));
+  $("#alert-off").addEventListener("click", () => alertAction("unsubscribe"));
+  load();
+}
+
+function alertCheckToast(c) {
+  if (!c) return;
+  if (c.called) PT.toast(`Calling you now${c.sent ? " and WhatsApp sent" : ""}: ${c.new} urgent facilit${c.new === 1 ? "y" : "ies"}.`);
+  else if (c.sent) PT.toast(`WhatsApp alert sent: ${c.new} urgent facilit${c.new === 1 ? "y" : "ies"}.`);
+  else if (c.new) PT.toast("The alert could not be sent. Please try again later.");
+  else PT.toast("Nothing new is urgent right now.");
+}
+
+function renderAlerts(s) {
+  const on = s.subscribed;
+  $("#alert-form").hidden = on;
+  $("#alert-on").hidden = !on;
+  $("#alert-badge").textContent = on
+    ? `— on, ${s.call ? "WhatsApp + phone call" : "WhatsApp"} to ${s.phone}` : `— off`;
+  const urgent = `${s.urgent_now} urgent facilit${s.urgent_now === 1 ? "y" : "ies"} right now.`;
+  $("#alert-explain").textContent = on
+    ? `${urgent} You will be alerted when a facility newly becomes urgent.`
+    : `${urgent} Get an alert when a facility in this LGA becomes HIGH priority.`;
+  // Officer-facing log: what happened, never the technical reason.
+  $("#alert-log").innerHTML = (s.log || []).slice(0, 3).map((l) => {
+    const what = l.via === "call" ? (l.ok ? "Phone call placed" : "Phone call not placed")
+      : (l.ok ? "WhatsApp sent" : "WhatsApp not sent");
+    return `<li class="${l.ok ? "" : "bad"}">${PT.esc(new Date(l.at).toLocaleString("en-GB"))}: ${what}</li>`;
+  }).join("");
+}
+
+async function loadAlerts(lga) {
+  try { renderAlerts(await PT.api(`/api/alerts/${encodeURIComponent(lga)}`)); }
+  catch (e) { $("#alert-explain").textContent = "Alerts are not available right now."; }
+}
+
+async function alertAction(action, body) {
+  const lga = $("#lga-select").value;
+  if (action === "unsubscribe" && !confirm(`Stop WhatsApp alerts for ${lga}?`)) return;
+  const btns = document.querySelectorAll("#alert-panel button");
+  btns.forEach((b) => (b.disabled = true));
+  try {
+    const s = await PT.api(`/api/alerts/${encodeURIComponent(lga)}/${action}`, { method: "POST", body: body || {} });
+    renderAlerts({ ...s, urgent_now: s.urgent_now ?? s.check?.urgent_now ?? 0 });
+    if (action === "unsubscribe") PT.toast("Alerts turned off."); else alertCheckToast(s.check);
+    loadAlerts(lga);
+  } catch (e) { PT.toast(e.message); }
+  btns.forEach((b) => (b.disabled = false));
+}
+
+async function sendWhatsAppBrief() {
+  const lga = $("#lga-select").value, capacity = Number($("#capacity").value) || 12;
+  const btn = $("#send-whatsapp-btn");
+  btn.disabled = true; btn.textContent = "Preparing…";
+  let preview;
+  try { preview = await PT.api(`/api/officer/${encodeURIComponent(lga)}/send_whatsapp`, { method: "POST", body: { capacity } }); }
+  catch (e) { PT.toast(e.message); btn.disabled = false; btn.textContent = "Send WhatsApp brief"; return; }
+  const hint = preview.sample_contact_hint ? ` (LGA coordinator sample contact on file: ${preview.sample_contact_hint} — not auto-used)` : "";
+  const to = prompt(`Officer's WhatsApp number for ${lga}, with country code${hint}. Leave blank to just preview.`, "");
+  btn.textContent = "Sending…";
+  if (!to) { PT.toast("Preview only — message is ready, nothing was sent."); btn.disabled = false; btn.textContent = "Send WhatsApp brief"; return; }
+  try {
+    const res = await PT.api(`/api/officer/${encodeURIComponent(lga)}/send_whatsapp`, { method: "POST", body: { capacity, to } });
+    if (res.sent) PT.toast(`Sent to ${res.to}`);
+    else PT.toast(`Not sent: ${res.reason || "unknown error"}`);
+  } catch (e) { PT.toast(e.message); }
+  btn.disabled = false; btn.textContent = "Send WhatsApp brief";
+}
+
+async function load() {
+  const lga = $("#lga-select").value;
+  const capacity = Number($("#capacity").value) || 12;
+  $("#lga-title").textContent = `Officer list — ${lga}`;
+  history.replaceState(null, "", `?lga=${encodeURIComponent(lga)}`);
+  loadAlerts(lga);
+  $("#export-csv").href = `${window.PHC_API || ""}/api/export.csv${PT.qs({ lga, token: PT.token() })}`;
+  $("#cards").innerHTML = `<div class="empty-note">Loading…</div>`;
+  let data;
+  try { data = await PT.api(`/api/officer/${encodeURIComponent(lga)}${PT.qs({ capacity })}`); }
+  catch (e) { $("#cards").innerHTML = `<div class="empty-note">${PT.esc(e.message)}</div>`; return; }
+
+  $("#k-total").textContent = PT.num(data.facilities_in_lga);
+  $("#k-flagged").textContent = PT.num(data.flagged_this_week);
+  $("#k-alerts").textContent = PT.num(data.lga_wide_alerts);
+  $("#banners").innerHTML = (data.warning_banners || [])
+    .map((a) => `<div class="banner ${a.cause === "insecure" ? "critical" : ""}">⚠️ ${PT.esc(a.message)}</div>`).join("");
+  $("#snoozed-note").textContent = data.snoozed_count
+    ? `— ${data.snoozed_count} recently checked or overridden facilit${data.snoozed_count === 1 ? "y is" : "ies are"} snoozed` : "";
+  $("#cards").innerHTML = data.cards.length
+    ? data.cards.map(PT.cardHtml).join("")
+    : `<div class="empty-note">Nothing left to check for this LGA right now.</div>`;
+  for (const [key, el, section] of [["checking", "#checking", "#checking-section"], ["follow_up", "#follow-up", "#follow-up-section"]]) {
+    const list = data[key] || [];
+    $(section).hidden = !list.length;
+    $(el).innerHTML = list.map((c) => PT.cardHtml({ ...c, rank: "·" })).join("");
+  }
+  for (const el of ["#cards", "#checking", "#follow-up"]) PT.bindCardActions($(el), load);
+}
+
+boot();
+</script>
+</body>
+</html>

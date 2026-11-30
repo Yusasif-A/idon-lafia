@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Idon-Lafia — Sign in</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+  .auth { max-width: 380px; margin: 9vh auto 40px; padding: 0 16px; }
+  .auth .brand-big { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 600; margin-bottom: 6px; }
+  .auth .brand-big .mark { width: 22px; height: 22px; border-radius: 6px; background: var(--brand); display: inline-block; }
+  .auth .panel { padding: 22px; }
+  .auth label { display: block; font-size: 13px; margin: 12px 0 4px; color: var(--ink-2); }
+  .auth .input { width: 100%; box-sizing: border-box; }
+  .auth .btn.primary { width: 100%; justify-content: center; margin-top: 18px; padding: 9px; }
+  .auth .switch { margin-top: 14px; font-size: 13px; text-align: center; }
+  .auth .switch a { color: var(--brand); cursor: pointer; }
+  .auth .err { color: var(--high); font-size: 13px; margin-top: 10px; min-height: 18px; }
+  .auth [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main class="auth">
+  <div class="brand-big"><span class="mark"></span>Idon-Lafia</div>
+  <p class="muted" style="margin:0 0 16px">Which health centres to check first this week, and why.</p>
+  <form class="panel" id="form" novalidate>
+    <h2 id="title" style="margin:0">Sign in</h2>
+    <div id="name-row" hidden>
+      <label for="name">Full name</label>
+      <input class="input" id="name" autocomplete="name">
+    </div>
+    <label for="email">Email</label>
+    <input class="input" id="email" type="email" autocomplete="email" required>
+    <label for="password">Password</label>
+    <input class="input" id="password" type="password" autocomplete="current-password" required>
+    <div id="code-row" hidden>
+      <label for="code">Access code <span class="faint">(from your state health office)</span></label>
+      <input class="input" id="code" autocomplete="off">
+    </div>
+    <button class="btn primary" type="submit" id="submit">Sign in</button>
+    <div class="err" id="err"></div>
+    <div class="switch" id="switch"></div>
+  </form>
+</main>
+<script src="/static/js/config.js"></script>
+<script src="/static/js/app.js"></script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const next = (() => {
+  const n = new URLSearchParams(location.search).get("next") || "/";
+  return n.startsWith("/") && !n.startsWith("//") ? n : "/";  // only same-site paths
+})();
+let mode = "signin", codeRequired = false;
+
+function render() {
+  const up = mode === "signup";
+  $("#title").textContent = up ? "Create an account" : "Sign in";
+  $("#submit").textContent = up ? "Create account" : "Sign in";
+  $("#name-row").hidden = !up;
+  $("#code-row").hidden = !(up && codeRequired);
+  $("#password").autocomplete = up ? "new-password" : "current-password";
+  $("#switch").innerHTML = up
+    ? 'Already have an account? <a id="to">Sign in</a>'
+    : 'New here? <a id="to">Create an account</a>';
+  $("#to").onclick = () => { mode = up ? "signin" : "signup"; $("#err").textContent = ""; render(); };
+}
+
+$("#form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#err").textContent = "";
+  const btn = $("#submit"); btn.disabled = true;
+  const body = { email: $("#email").value, password: $("#password").value };
+  if (mode === "signup") Object.assign(body, { name: $("#name").value, code: $("#code").value });
+  try {
+    const s = await PT.api(`/api/auth/${mode}`, { method: "POST", body });
+    PT.setSession(s);
+    location.href = next;
+  } catch (err) { $("#err").textContent = err.message; }
+  btn.disabled = false;
+});
+
+(async () => {
+  if (PT.token()) {  // already signed in: go straight on
+    try { await PT.api("/api/auth/me"); location.href = next; return; } catch (e) { PT.setSession(null); }
+  }
+  try { codeRequired = (await PT.api("/api/auth/config")).signup_code_required; } catch (e) {}
+  if (new URLSearchParams(location.search).get("mode") === "signup") mode = "signup";
+  render();
+})();
+</script>
+</body>
+</html>

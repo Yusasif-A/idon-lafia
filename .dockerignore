@@ -1,0 +1,11 @@
+.env
+.git
+.firebase
+.vscode
+.wrangler
+**/__pycache__
+**/*.pyc
+**/*.log
+*.mp4
+phc_triage/dashboard/static/video
+phc_triage/backend/data

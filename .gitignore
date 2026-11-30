@@ -1,0 +1,30 @@
+.env
+__pycache__/
+*.pyc
+*.log
+phc_triage/backend/data/feedback.json
+
+phc_triage/data/**/*.csv
+!phc_triage/data/worlds_summary.csv
+
+!phc_triage/data/baseline/facilities.csv
+!phc_triage/data/baseline/reports.csv
+!phc_triage/data/baseline/stock_reports.csv
+phc_triage/data/**/preview.xlsx
+phc_triage/backend/data/alert_contacts.json
+phc_triage/backend/data/alert_state.json
+.firebase/
+.vscode/
+.wrangler/
+phc_triage/backend/data/bimpe_agent.json
+
+PHC Triage + Pulse Merged Solution Document (1).md
+PHC_Triage_Solution_Document_v2.md
+PHC_Triage_Simulator_Spec.docx
+idon-lafia-video-script.md
+project-SUMMARY.md
+
+# Demo video: served from Firebase Hosting, not stored in git
+phc_triage/dashboard/static/video/
+phc_triage/backend/data/users.json
+phc_triage/backend/data/sessions.json
